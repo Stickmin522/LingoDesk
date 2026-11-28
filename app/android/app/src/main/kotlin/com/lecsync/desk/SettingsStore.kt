@@ -13,6 +13,8 @@ import javax.crypto.spec.GCMParameterSpec
 
 object SettingsStore {
     private const val ALIAS = "listening_desk_api_v1"
+    // Start upgrades with live enhancement enabled. Store later changes separately.
+    private const val AI_ENHANCE_PREF = "aiEnhance"
     private fun prefs(c: Context) = c.getSharedPreferences("desk", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -42,7 +44,8 @@ object SettingsStore {
             }
         }
         for (name in listOf("pair", "source", "captionMode", "theme", "device", "uiLanguage")) if (input.has(name)) p.putString(name, input.optString(name))
-        for (name in listOf("speakers", "digest", "enhance", "overlay")) if (input.has(name)) p.putBoolean(name, input.optBoolean(name))
+        for (name in listOf("speakers", "digest", "overlay")) if (input.has(name)) p.putBoolean(name, input.optBoolean(name))
+        if (input.has("enhance")) p.putBoolean(AI_ENHANCE_PREF, input.optBoolean("enhance"))
         for(name in listOf("overlayX","overlayY","overlayWidth","overlayHeight")) if(input.has(name)) p.putFloat(name,input.optDouble(name).toFloat())
         if (input.has("fontSize")) p.putInt("fontSize", input.optInt("fontSize", 20).coerceIn(14, 32))
         check(p.commit()) { "设置保存失败" }
@@ -58,7 +61,7 @@ object SettingsStore {
             .put("captionMode", p.getString("captionMode", "both")).put("theme", p.getString("theme", "system"))
             .put("device", p.getString("device", "default")).put("fontSize", p.getInt("fontSize", 20))
             .put("speakers", p.getBoolean("speakers", true)).put("digest", p.getBoolean("digest", true))
-            .put("enhance", p.getBoolean("enhance", true)).put("overlay", p.getBoolean("overlay", true))
+            .put("enhance", p.getBoolean(AI_ENHANCE_PREF, true)).put("overlay", p.getBoolean("overlay", true))
             .put("overlayPermission", android.provider.Settings.canDrawOverlays(c))
             .put("overlayX",p.getFloat("overlayX",12f)).put("overlayY",p.getFloat("overlayY",90f)).put("overlayWidth",p.getFloat("overlayWidth",280f)).put("overlayHeight",p.getFloat("overlayHeight",180f))
     }

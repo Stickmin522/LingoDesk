@@ -98,7 +98,7 @@ struct Config {
     speakers: bool,
     #[serde(default = "yes")]
     digest: bool,
-    #[serde(default)]
+    #[serde(default = "yes")]
     enhance: bool,
     directory: String,
 }
@@ -240,6 +240,25 @@ fn error_for_status(status: u16) -> String {
     }
     .into()
 }
+fn realtime_request(c: &Config) -> Result<Value, String> {
+    let languages = languages::parse_pair(&c.pair)?;
+    Ok(json!({
+        "audio": {"encoding": "pcm_s16le", "sampleRate": 16000, "channels": 1},
+        "transcribe": {
+            "languages": languages,
+            "strict": false,
+            "identifyLanguage": true,
+            "displayMode": "classic",
+            "segmentation": "complete",
+            "speakers": c.speakers,
+        },
+        "translate": {"languages": languages},
+        "digest": c.digest,
+        "aiEnhance": c.enhance,
+        "store": false,
+    }))
+}
+
 fn open(c: &Config) -> Result<Socket, String> {
     #[cfg(feature = "test-harness")]
     if c.api_key == "LOCAL_TEST_ONLY" {
@@ -261,13 +280,18 @@ fn open(c: &Config) -> Result<Socket, String> {
     if c.api_key.trim().is_empty() {
         return Err("请先填写 LecSync API Key".into());
     }
-    let languages = languages::parse_pair(&c.pair)?;
+    let request = realtime_request(c)?;
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|_| "无法初始化网络")?;
-    let response=client.post("https://api.lecsync.com/v1/realtime/connect").bearer_auth(c.api_key.trim()).json(&json!({"audio":{"encoding":"pcm_s16le","sampleRate":16000,"channels":1},"transcribe":{"languages":languages,"strict":false,"identifyLanguage":true,"displayMode":"classic","segmentation":"complete","speakers":c.speakers},"translate":{"languages":languages},"digest":c.digest,"aiEnhance":c.enhance,"store":false})).send().map_err(|_|"连接 LecSync 失败，请检查网络")?;
+    let response = client
+        .post("https://api.lecsync.com/v1/realtime/connect")
+        .bearer_auth(c.api_key.trim())
+        .json(&request)
+        .send()
+        .map_err(|_| "连接 LecSync 失败，请检查网络")?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(error_for_status(status));
@@ -1094,6 +1118,17 @@ mod tests {
             [1234i16.to_le_bytes(), (-2345i16).to_le_bytes()].concat()
         );
     }
+    #[test]
+    fn realtime_request_enables_ai_enhance_by_default_and_respects_opt_out() {
+        let mut settings = json!({"apiKey": "", "directory": "."});
+        let default: Config = serde_json::from_value(settings.clone()).unwrap();
+        assert_eq!(realtime_request(&default).unwrap()["aiEnhance"], true);
+
+        settings["enhance"] = json!(false);
+        let opted_out: Config = serde_json::from_value(settings).unwrap();
+        assert_eq!(realtime_request(&opted_out).unwrap()["aiEnhance"], false);
+    }
+
     #[test]
     fn late_translation_updates_same_row() {
         let v = Arc::new(Mutex::new(View::idle()));

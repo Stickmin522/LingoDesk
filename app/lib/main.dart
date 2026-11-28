@@ -260,6 +260,11 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
   bool get pendingSave => hasRecord && record['pendingSave'] == true;
   bool get canChooseAudioSource =>
       !active && !startingRecording && !pendingSave;
+  String get selectedAudioSource {
+    final configured = widget.settings['source'];
+    return audioSources.containsKey(configured) ? configured as String : 'mic';
+  }
+
   bool get canDiscard => pendingSave && ['stopping', 'ended'].contains(phase);
   bool get usesPortraitConsole {
     final size = MediaQuery.sizeOf(context);
@@ -431,6 +436,67 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
     );
   }
 
+  Widget recordingAudioSources() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final selected = selectedAudioSource;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tr('采集音源'), style: const TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        for (final (source, icon, description) in [
+          ('mic', Icons.mic_rounded, '录制你身边的声音'),
+          ('system', Icons.volume_up_rounded, '捕获允许录制的媒体声音'),
+          ('both', Icons.multitrack_audio_rounded, '同时录制，并自动混音'),
+        ])
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              key: ValueKey('recording-audio-source-$source'),
+              borderRadius: BorderRadius.circular(16),
+              onTap: canChooseAudioSource && !actionBusy
+                  ? () => action(() => save({'source': source}))
+                  : null,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: selected == source
+                      ? colors.primaryContainer
+                      : colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  children: [
+                    Icon(icon),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tr(audioSources[source]!),
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            tr(description),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (selected == source)
+                      const Icon(Icons.check_circle_rounded, size: 20),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget controls() => Card(
     margin: EdgeInsets.zero,
     child: Padding(
@@ -464,8 +530,10 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
               recordingLanguages(),
               const SizedBox(height: 8),
               Text(tr('自动双向翻译'), style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 18),
+              recordingAudioSources(),
             ],
-            if (widget.settings['source'] != 'mic')
+            if (selectedAudioSource != 'mic')
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
@@ -994,10 +1062,7 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
   );
 
   Widget captureAudioSource() {
-    final configured = widget.settings['source'];
-    final selected = audioSources.containsKey(configured)
-        ? configured as String
-        : 'mic';
+    final selected = selectedAudioSource;
     if (canChooseAudioSource) {
       return captureSelector(
         id: 'audio-source-selector',
@@ -1029,8 +1094,8 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
 
   Widget capture() => LayoutBuilder(
     builder: (context, c) {
-      final audioSource = captureAudioSource();
       if (usesPortraitConsole) {
+        final audioSource = captureAudioSource();
         return Column(
           children: [
             if (canChooseAudioSource) audioSource,
@@ -1068,7 +1133,6 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
       final captionPane = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (side && !compact) audioSource,
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 12,
@@ -1146,15 +1210,7 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
               width: folded
                   ? foldedLeft
                   : math.min(320, (c.maxWidth - gap) * .36),
-              child: compact
-                  ? Column(
-                      children: [
-                        audioSource,
-                        const SizedBox(height: 8),
-                        Expanded(child: controls()),
-                      ],
-                    )
-                  : controls(),
+              child: controls(),
             ),
             SizedBox(width: gap),
             Expanded(child: captionPane),
@@ -1163,7 +1219,6 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
       }
       return Column(
         children: [
-          audioSource,
           Row(
             children: [
               Expanded(
@@ -1190,9 +1245,7 @@ class _DeskHomeState extends State<DeskHome> with WidgetsBindingObserver {
               children: [
                 Expanded(
                   child: Text(
-                    AppStrings.pair(widget.settings['pair'])
-                        .map(AppStrings.name)
-                        .join(' ⇄ '),
+                    '${AppStrings.pair(widget.settings['pair']).map(AppStrings.name).join(' ⇄ ')} · ${tr(audioSources[selectedAudioSource]!)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -1796,7 +1849,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 24),
             const Text(
-              'LingoDesk 1.2.5 · Android 10–17 · ARM64',
+              'LingoDesk 1.2.6 · Android 10–17 · ARM64',
               style: TextStyle(fontSize: 12, height: 1.8),
             ),
           ],

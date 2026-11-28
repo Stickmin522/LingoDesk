@@ -32,6 +32,7 @@ pub(super) fn commit(req: &Value) -> Result<Value, String> {
     let engine = ENGINE.lock().map_err(|_| "状态异常")?;
     let engine = engine.as_ref().ok_or("记录不存在")?;
     let _writer = FILE_WRITE_LOCK.lock().map_err(|_| "记录保存状态异常")?;
+    let mut wave = engine.wave.lock().map_err(|_| "录音文件错误")?;
     let mut view = engine.view.lock().map_err(|_| "字幕状态读取失败")?;
     if view.id != id {
         return Err("记录不存在".into());
@@ -40,27 +41,36 @@ pub(super) fn commit(req: &Value) -> Result<Value, String> {
         return Err("请先停止录音".into());
     }
     if view.pending_save {
-        save_to_history(&mut view, history)?;
+        save_to_history(&mut view, &mut wave, history)?;
     }
     Ok(json!(caption_edits::render(&view)))
 }
 
-fn save_to_history(view: &mut View, history: &str) -> Result<(), String> {
-    let filename = format!("{}.wav", view.id);
-    let staged = directory(history).join(&filename);
-    let destination = Path::new(history).join(&filename);
+fn save_to_history(view: &mut View, wave: &mut Wave, history: &str) -> Result<(), String> {
+    let destination = Path::new(history).join(format!("{}.wav", view.id));
+    let previous = wave.path.clone();
+    if previous != destination {
+        if !matches!(fs::symlink_metadata(&destination), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err("保存录音失败".into());
+        }
+        // Android app storage can reject hard links. Move the WAV within the same directory tree.
+        fs::rename(&previous, &destination).map_err(|_| "保存录音失败")?;
+        wave.path = destination;
+    }
     let mut saved = view.clone();
     saved.pending_save = false;
-    saved.audio_path = destination.to_string_lossy().into();
-    // Both paths are in the same app directory. Keep the staged file available
-    // until the history entry is written so a failed save can be retried.
-    fs::hard_link(&staged, &destination).map_err(|_| "保存录音失败")?;
+    saved.audio_path = wave.path.to_string_lossy().into();
     if let Err(error) = write_record(&saved, history) {
-        let _ = fs::remove_file(destination);
+        if previous != wave.path && fs::rename(&wave.path, &previous).is_ok() {
+            wave.path = previous;
+        }
+        // If the move back fails, the draft still owns the WAV at its current path.
+        view.audio_path = wave.path.to_string_lossy().into();
         return Err(error);
     }
+    wave.temporary = false;
     *view = saved;
-    let _ = fs::remove_file(staged);
     Ok(())
 }
 
@@ -138,11 +148,13 @@ mod tests {
         assert!(!history.0.join("371.wav").exists());
         // A failed metadata write must leave the staged WAV and pending view retryable.
         fs::create_dir(history.0.join("371.json")).unwrap();
-        assert!(save_to_history(&mut view, history.path()).is_err());
+        assert!(save_to_history(&mut view, &mut wave, history.path()).is_err());
         assert!(view.pending_save && staged.is_file());
+        assert_eq!(wave.path, staged);
+        assert_eq!(Path::new(&view.audio_path), staged);
         assert!(!history.0.join("371.wav").exists());
         fs::remove_dir(history.0.join("371.json")).unwrap();
-        save_to_history(&mut view, history.path()).unwrap();
+        save_to_history(&mut view, &mut wave, history.path()).unwrap();
         drop(wave);
         let saved = load(history.path(), "371").unwrap();
         assert!(!saved.pending_save);
@@ -150,6 +162,24 @@ mod tests {
         assert_eq!(saved.segments[0].translation, "Translation");
         assert_eq!(&fs::read(&saved.audio_path).unwrap()[44..], &[42, 0]);
         assert!(!staged.exists());
+    }
+
+    #[test]
+    fn save_never_replaces_existing_audio() {
+        let history = History::new();
+        let destination = history.0.join("371.wav");
+        fs::write(&destination, b"saved audio").unwrap();
+        let staged = directory(history.path()).join("371.wav");
+        let mut wave = Wave::create(staged.clone(), true).unwrap();
+        let mut view = View {
+            id: "371".into(),
+            pending_save: true,
+            audio_path: staged.to_string_lossy().into(),
+            ..View::default()
+        };
+        assert!(save_to_history(&mut view, &mut wave, history.path()).is_err());
+        assert!(view.pending_save && staged.is_file());
+        assert_eq!(fs::read(destination).unwrap(), b"saved audio");
     }
 
     #[test]
